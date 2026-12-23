@@ -31,7 +31,7 @@ example : Waveform.samples clock 4 = [false, true, false, false] := by decide
 example : Waveform.samples resetN 3 1 = [true, false, false] := by decide
 example : Waveform.samples clock 0 = [] := rfl
 example : Waveform.samples (AsyncReset.sampledDff clock resetN dataSignal) 6 =
-    [false, true, true, true, true, true] := by decide
+    [false, true, false, false, false, false] := by decide
 run_cmd do
   unless Waveform.escapeHtml "<&\"'>" == "&lt;&amp;&quot;&#39;&gt;" do
     throwError "incorrect HTML escaping"

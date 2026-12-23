@@ -64,11 +64,35 @@ driving the same register are rejected.
 
 Generated definitions use the discrete `Bool` runtime: registers start at
 `false`, events are detected at step `n + 1`, and both conditions and right-hand
-sides are sampled at step `n`. This also applies to reset conditions, and is
+sides are sampled at step `n + 1`. This also applies to reset conditions, and is
 not Verilog delta-cycle or continuous-time asynchronous-reset simulation.
 Dependencies must be input signals and assignment targets must be output regs.
 Vectors, `x`/`z` constants, feedback, and nested event controls are rejected.
 Undriven outputs retain the existing constant-`false` behavior.
+
+### Register state runtime
+
+`RegState count := Fin count -> Bool` restricts runtime state to a fixed-size
+collection of single-bit register values. `alwaysRegs next initial cond`
+returns `Nat -> RegState count`. On an event at `n + 1`, `next` receives the
+entire previous state and the current time `n + 1`; otherwise the state holds.
+All nonblocking assignment right-hand sides should read that same previous
+state. External inputs are sampled at the current time.
+
+```lean
+def feedback (clk input : Wire) : Nat -> RegState 2 :=
+	alwaysRegs
+		(fun prev time index =>
+			if index.val == 0 then prev 1 && prev 0 && input time else prev 1)
+		(fun _ => false)
+		(postedge clk)
+```
+
+Project an output with `fun time => feedback clk input time 0`. The existing
+`always data initial cond` API wraps a single-register `alwaysRegs`, with
+current-time input sampling. Both APIs provide `zero`, `condition`, and `hold`
+theorems. Feedback is available through the runtime API; the Verilog generator
+still rejects feedback dependencies.
 
 ### Recursive statement generation
 

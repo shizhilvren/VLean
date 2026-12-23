@@ -13,7 +13,7 @@ def outputSignal : Reg := portParameterTests.D clock dataSignal
 def samples (signal : Wire) : List Nat :=
   (List.range 16).map fun time => if signal time then 1 else 0
 
-def expected : List Nat := [0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0]
+def expected : List Nat := [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1]
 
 example : samples outputSignal = expected := by decide
 example : samples (portParameterTests.D (fun _ => Bool.false) dataSignal) =
@@ -24,8 +24,8 @@ example : samples (portParameterTests.D clock (fun _ => Bool.true)) =
     [0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] := by decide
 example : samples (portParameterTests.D clock (fun _ => Bool.false)) =
     List.replicate 16 0 := by decide
-example : outputSignal 2 = dataSignal 1 := by decide
-example : dataSignal 2 != outputSignal 2 := by decide
+example : outputSignal 2 = dataSignal 2 := by decide
+example : dataSignal 1 != outputSignal 2 := by decide
 example : dataSignal 4 != dataSignal 3 ∧ outputSignal 4 = outputSignal 3 := by decide
 
 def traceSvg (label color : String) (row : Nat) (signal : Wire) : String := Id.run do

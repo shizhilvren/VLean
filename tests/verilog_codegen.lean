@@ -50,13 +50,13 @@ verilog "EOF" [
 ]"EOF"
 
 theorem Dff_posedge (clock dataSignal : Wire) (n:Nat) (h:n>0) (clkEdge : clock (n-1) < clock n) :
-  portParameterTests.D clock dataSignal n = dataSignal (n-1) := by
+  portParameterTests.D clock dataSignal n = dataSignal n := by
     cases n with
   | zero => simp at h
   | succ time =>
     cases previous : clock time <;>
       cases current : clock (time + 1) <;>
-        simp_all [D, «always», postedge]
+        simp_all [D, «always», alwaysRegs, postedge]
     exact absurd clkEdge (by decide)
 
   -- rw [portParameterTests.D]
@@ -94,6 +94,7 @@ verilog "EOF" [
   endmodule
 ]"EOF"
 #print Dff
+#print D
 
 example : Unit := no_inputs
 example : Wire → Wire → Reg := D
@@ -106,16 +107,16 @@ example (clock first second : Wire) :
 example (clock dataSignal : Wire) : D clock dataSignal 0 = Bool.false := rfl
 example (clock dataSignal : Wire) (time : Nat) :
     D clock dataSignal (time + 1) =
-      (if !clock time && clock (time + 1) then dataSignal time else D clock dataSignal time) := by
+      (if !clock time && clock (time + 1) then dataSignal (time + 1) else D clock dataSignal time) := by
   cases previous : clock time <;> cases current : clock (time + 1) <;>
-    simp [D, «always», postedge, previous, current]
+    simp [D, «always», alwaysRegs, postedge, previous, current]
 example (clock dataSignal : Wire) (time : Nat)
     (low : clock time = Bool.false) (high : clock (time + 1) = Bool.true) :
-    D clock dataSignal (time + 1) = dataSignal time := by
-  simp [D, «always», postedge, low, high]
+    D clock dataSignal (time + 1) = dataSignal (time + 1) := by
+  simp [D, «always», alwaysRegs, postedge, low, high]
 example (clock dataSignal : Wire) (time : Nat) (stable : clock (time + 1) = clock time) :
   D clock dataSignal (time + 1) = D clock dataSignal time := by
-  cases previous : clock time <;> simp [D, «always», postedge, stable, previous]
+  cases previous : clock time <;> simp [D, «always», alwaysRegs, postedge, stable, previous]
 example : (List.range 6).map (D (fun time => time % 2 == 1) (fun _ => Bool.true)) =
     [Bool.false, Bool.true, Bool.true, Bool.true, Bool.true, Bool.true] := by decide
 example : multiple_inputs = fun (_: Wire) (_: Nat->Bool) (_: Wire) =>
@@ -178,7 +179,7 @@ theorem Dff_hold (clock dataSignal : Wire) (n:Nat) (h:n>0) (clkEdge : clock (n-1
 
 
 theorem Dff_posedge (clock dataSignal : Wire) (n:Nat) (h:n>0) (clkEdge : clock (n-1) < clock n) :
-  D clock dataSignal n = dataSignal (n-1) := by
+  D clock dataSignal n = dataSignal n := by
   rw [D_eq_always]
   apply «always».condition dataSignal Bool.false (postedge clock) n h
   apply (postedge.post clock n h).mp

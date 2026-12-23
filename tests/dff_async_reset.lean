@@ -16,6 +16,16 @@ verilog "EOF" [
   endmodule
 ]"EOF"
 
+-- verilog "EOF" [
+--   module sampledNot(input wire clk, rst_n, data, output reg result);
+--     reg a
+--     always @(posedge clk or negedge rst_n) begin
+--       if (!rst_n) result <= 1'b0;
+--       else a <= !a;
+--     end
+--   endmodule
+-- ]"EOF"
+
 #print sampledDff
 
 theorem initial (clock resetN dataSignal : Wire) :
@@ -26,17 +36,17 @@ theorem initial (clock resetN dataSignal : Wire) :
 theorem step (clock resetN dataSignal : Wire) (time : Nat) :
     sampledDff clock resetN dataSignal (time + 1) =
       (if postedge clock (time + 1) || negedge resetN (time + 1) then
-        if resetN time then dataSignal time else false
+        if resetN (time + 1) then dataSignal (time + 1) else false
       else sampledDff clock resetN dataSignal time) := by
   cases resetBefore : resetN time <;>
     cases resetAfter : resetN (time + 1) <;>
       cases clockBefore : clock time <;>
         cases clockAfter : clock (time + 1) <;>
-          simp [sampledDff, «always», «if», postedge, negedge,
+          simp [sampledDff, «always», alwaysRegs, «if», postedge, negedge,
             resetBefore, resetAfter, clockBefore, clockAfter]
 
 theorem reset_sampled (clock resetN dataSignal : Wire) (time : Nat)
-    (active : resetN time = false)
+    (active : resetN (time + 1) = false)
     (event : (postedge clock (time + 1) || negedge resetN (time + 1)) = true) :
     sampledDff clock resetN dataSignal (time + 1) = false := by
   rw [step]
@@ -44,19 +54,19 @@ theorem reset_sampled (clock resetN dataSignal : Wire) (time : Nat)
 
 theorem reset_falling (clock resetN dataSignal : Wire) (time : Nat)
     (wasHigh : resetN time = true) (nowLow : resetN (time + 1) = false) :
-    sampledDff clock resetN dataSignal (time + 1) = dataSignal time := by
+    sampledDff clock resetN dataSignal (time + 1) = false := by
   rw [step]
   simp [negedge, wasHigh, nowLow]
 
 theorem capture (clock resetN dataSignal : Wire) (time : Nat)
-    (released : resetN time = true)
+    (released : resetN (time + 1) = true)
     (low : clock time = false) (high : clock (time + 1) = true) :
-    sampledDff clock resetN dataSignal (time + 1) = dataSignal time := by
+    sampledDff clock resetN dataSignal (time + 1) = dataSignal (time + 1) := by
   rw [step]
   simp [postedge, released, low, high]
 
 theorem reset_priority (clock resetN dataSignal : Wire) (time : Nat)
-    (active : resetN time = false)
+    (active : resetN (time + 1) = false)
     (low : clock time = false) (high : clock (time + 1) = true) :
     sampledDff clock resetN dataSignal (time + 1) = false := by
   rw [step]
@@ -71,7 +81,8 @@ theorem hold (clock resetN dataSignal : Wire) (time : Nat)
   simp [noClockEdge, noResetEdge]
 
 theorem release_without_clock (clock resetN dataSignal : Wire) (time : Nat)
-    (wasLow : resetN time = false) (nowHigh : resetN (time + 1) = true)
+    (wasLow : resetN time = false)
+    (nowHigh : resetN (time + 1) = true)
     (noEdge : postedge clock (time + 1) = false) :
     sampledDff clock resetN dataSignal (time + 1) =
       sampledDff clock resetN dataSignal time := by
@@ -95,19 +106,20 @@ theorem reset_always_high (clock dataSignal : Wire) :
   | zero => rfl
   | succ previous hypothesis =>
     rw [step]
-    simp [negedge, «always», hypothesis]
+    cases edge : postedge clock (previous + 1) <;>
+      simp [negedge, «always», alwaysRegs, hypothesis, edge]
 
 example : (List.range 6).map
     (sampledDff (fun time => time % 2 == 1) (fun time => time != 2) (fun _ => true)) =
-    [false, true, true, false, false, true] := by decide
+    [false, true, false, true, true, true] := by decide
 
-theorem generated_reset_sampling_gap :
+theorem generated_reset_current_sampling :
     let clock : Wire := fun time => time == 1
     let resetN : Wire := fun time => time < 2
     let dataSignal : Wire := fun _ => true
     postedge clock 2 = false ∧
       resetN 1 = true ∧ resetN 2 = false ∧
-      sampledDff clock resetN dataSignal 2 = true := by
+      sampledDff clock resetN dataSignal 2 = false := by
   decide
 
 end AsyncReset

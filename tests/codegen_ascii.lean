@@ -70,7 +70,7 @@ example : (List.range 4).map
 example : (List.range 4).map (last_wins (fun time => time % 2 == 1)) =
     [false, true, true, true] := by decide
 
-example : reset_ff (fun _ => false) (fun time => time < 2) (fun _ => true) 2 = true := by
+example : reset_ff (fun _ => false) (fun time => time < 2) (fun _ => true) 2 = false := by
   decide
 
 /-- error: x/z constants are not supported by the Bool runtime -/
