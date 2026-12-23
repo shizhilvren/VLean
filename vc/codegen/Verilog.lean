@@ -152,9 +152,9 @@ structure StatementCode where
 
 abbrev StatementBindings := Array (Lean.TSyntax `ident × Lean.TSyntax `term)
 
-def bindStatementTerm (value : Lean.TSyntax `term) :
+def bindStatementTerm (value : Lean.TSyntax `term) (label : Lean.Name := `statement) :
     StateT StatementBindings Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) := do
-  let fresh ← liftM (Lean.Elab.Command.liftCoreM (Lean.mkFreshUserName `statement))
+  let fresh ← liftM (Lean.Elab.Command.liftCoreM (Lean.mkFreshUserName label))
   let name := Lean.mkIdent fresh
   modify fun bindings => bindings.push (name, value)
   return name
@@ -243,6 +243,41 @@ def code_gen_statement (stmt : VL.statement) (target : Lean.Name) :
       result)
   closeStatementTerm bindings result
 
+private def feedbackValueTerm (stmt : VL.statement) (target : Lean.Name) :
+    StateT StatementBindings Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) := do
+  let initial ← `(term| fun _ : Nat => Bool.false)
+  let code ← statementTermAux stmt target { data := initial, enabled := initial }
+  let some event := code.event | throwError "assignment to {target} requires an edge event"
+  let write ← if statementAlwaysWrites stmt target then pure event else
+    bindStatementTerm (← `(term| fun time : Nat => $event time && $(code.enabled) time)) `writeEnable
+  let previous := Lean.mkIdent target
+  bindStatementTerm (← `(term| «if» $write $(code.data) $previous:ident)) `nextValue
+
+private def feedbackStateTerm (registers : List Lean.Name)
+    (drivers : List (Lean.Name × VL.statement)) :
+    Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) := do
+  let count := Lean.quote registers.length
+  let prev ← `(ident| prev)
+  let time ← `(ident| time)
+  let registerValue (name : Lean.Name) :
+      StateT StatementBindings Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) := do
+    match drivers.find? (fun (target, _) => target == name) with
+    | some (_, stmt) => feedbackValueTerm stmt name
+    | none => return Lean.mkIdent name
+  let (values, bindings) ← (registers.mapM registerValue).run #[]
+  let last :: rest := values.reverse | throwError "feedback requires a register"
+  let mut update ← `(term| fun _ => $last $time:ident)
+  for value in rest do
+    update ← `(term| Fin.cases (motive := fun _ => Bool) ($value $time:ident) ($update))
+  update ← closeStatementTerm bindings update
+  for (name, position) in registers.zipIdx do
+    let port := Lean.mkIdent name
+    update ← `(term| let $port:ident : Reg := fun _ => $prev:ident $(Lean.quote position)
+                     $update)
+  `(term| let nextState : RegState $count → Nat → RegState $count :=
+            fun $prev:ident $time:ident => $update
+          alwaysRegs nextState (fun _ => false) (fun _ => true))
+
 def code_gen_module_declaration (module_declaration : VL.module_declaration) : Lean.Elab.Command.CommandElabM Unit := do
   let name := module_declaration.module_identifier
   let name := match name with
@@ -264,6 +299,8 @@ def code_gen_module_declaration (module_declaration : VL.module_declaration) : L
         throwError "multiple always blocks drive {target}"
     assigned := assigned ++ targets
   Lean.logInfo m!"Assignment groups: {assigned}"
+  let registers := (output_ver.filter (fun port => port.2 == ``Reg)).map Prod.fst
+  let mut feedback := false
   for assignment in assignments do
     unless output_ver.any (fun port => port.1 == assignment.target && port.2 == ``Reg) do
       throwError "assignment target must be an output reg: {assignment.target}"
@@ -271,9 +308,14 @@ def code_gen_module_declaration (module_declaration : VL.module_declaration) : L
       throwError "assignment to {assignment.target} requires an edge event"
     let clockVariables := assignment.event.toList.flatMap eventVariables
     let guardVariables := assignment.guards.flatMap (fun guard => expressionVariables guard.1)
-    for dependency in assignment.dependencies ++ clockVariables ++ guardVariables do
+    for dependency in clockVariables do
       unless input_ver.any (fun port => port.1 == dependency) do
-        throwError "only input signals are supported as dependencies: {dependency}"
+        throwError "edge events require input signals: {dependency}"
+    for dependency in assignment.dependencies ++ guardVariables do
+      if registers.contains dependency then
+        feedback := true
+      else unless input_ver.any (fun port => port.1 == dependency) do
+        throwError "expected an input or output reg: {dependency}"
   let inputs ← input_ver.toArray.mapM fun (portName, typeName) => do
     let port := Lean.mkIdent portName
     let portType : Lean.TSyntax `term := Lean.mkIdent typeName
@@ -297,20 +339,23 @@ def code_gen_module_declaration (module_declaration : VL.module_declaration) : L
 
   let (outputs, codeB) ← outputsToLean output_ver
   let mut codeB := codeB
+  let state ← `(ident| state)
+  let drivers := (module_declaration.module_items.zip assignmentGroups).flatMap fun (item, group) =>
+    let .module_or_generate_item (.always_construct (.always stmt)) := item
+    (group.map (·.target)).eraseDups.map fun target => (target, stmt)
   for (name, typeName) in output_ver.reverse do
     let portName := Lean.mkIdent name
     let portType : Lean.TSyntax `term := Lean.mkIdent typeName
-    let drivers := assignments.filter (fun assignment => assignment.target == name)
-    let value ← match drivers with
-      | [] => `(term| fun _ => Bool.false)
-      | first :: _ =>
-        let some item := (module_declaration.module_items.zip assignmentGroups).find?
-          (fun (_, group) => group.any (fun assignment => assignment.target == first.target))
-          | throwError "missing statement for {name}"
-        let .module_or_generate_item (.always_construct (.always stmt)) := item.1
-        code_gen_statement stmt name
+    let value ← if feedback && typeName == ``Reg then
+      `(term| fun time => $state:ident time $(Lean.quote (registers.idxOf name)))
+    else match drivers.find? (fun driver => driver.1 == name) with
+      | none => `(term| fun _ => Bool.false)
+      | some (_, stmt) => code_gen_statement stmt name
     codeB ← `(term| let $portName:ident : $portType := $value
                    $codeB)
+  if feedback then
+    let value ← feedbackStateTerm registers drivers
+    codeB ← `(term| let $state:ident := $value; $codeB)
   let code ← `(command| def $codeA:ident $[$inputs:bracketedBinder]* : $outputs := $codeB)
   Lean.Elab.Command.elabCommand code
 

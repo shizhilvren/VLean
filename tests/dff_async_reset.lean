@@ -16,17 +16,36 @@ verilog "EOF" [
   endmodule
 ]"EOF"
 
--- verilog "EOF" [
---   module sampledNot(input wire clk, rst_n, data, output reg result);
---     reg a
---     always @(posedge clk or negedge rst_n) begin
---       if (!rst_n) result <= 1'b0;
---       else a <= !a;
---     end
---   endmodule
--- ]"EOF"
+verilog "EOF" [
+  module simpleCount(input wire clk, rst_n, output reg result);
+    always @(posedge clk or negedge rst_n) begin
+      if (!rst_n) result <= 1'b0;
+      else
+        result <= !result ;
+    end
+  endmodule
+]"EOF"
+
+example : (List.range 9).map
+    (simpleCount (fun time => time % 2 == 1) (fun time => time != 6)) =
+    [false, true, true, false, false, true, false, true, true] := by decide
+
+verilog "EOF" [
+  module feedbackPair(input wire clk, output reg left, right);
+    always @(posedge clk) begin
+      left <= !right;
+      if (left) right <= 1'b1;
+    end
+  endmodule
+]"EOF"
+
+example :
+    let pair := feedbackPair (fun time => time % 2 == 1)
+    [1, 3, 5].map (fun time => (pair.1 time, pair.2 time)) =
+      [(true, false), (true, true), (false, true)] := by decide
 
 #print sampledDff
+#print simpleCount
 
 theorem initial (clock resetN dataSignal : Wire) :
     sampledDff clock resetN dataSignal 0 = false := by
